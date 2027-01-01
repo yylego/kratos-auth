@@ -26,6 +26,7 @@ Foundation package providing the shared route scope type consumed across Kratos 
 ## Main Features
 
 - 🎯 **Route Scope Matching**: INCLUDE/EXCLUDE mode route matching with `RouteScope`, `SelectSide`, and `Operation` types
+- 🛡️ **Whole Service Matching**: `WholeService` puts a service in the scope as a unit, operations added afterwards included
 
 ## Installation
 
@@ -52,15 +53,57 @@ excludeScope := authkratos.NewExclude(
     "/api.Service/Metrics",
 )
 
-// Check if an operation matches
-if includeScope.Match("/api.Service/CreateUser") && excludeScope.Match("/api.Service/CreateUser") {
-    // both match: CreateUser is in the include list and not in the exclude list
-}
+includeScope.Match("/api.Service/CreateUser")  // true: in the include list
+excludeScope.Match("/api.Service/CreateUser")  // true: not in the exclude list
+excludeScope.Match("/api.Service/HealthCheck") // false: in the exclude list
 
-// Invert matching mode: the include scope turns into an exclude scope on the same operations
-if !includeScope.Opposite().Match("/api.Service/CreateUser") {
-    // skipped: the inverted scope excludes CreateUser
-}
+// Invert matching mode: an exclude scope on the same operations
+includeScope.Opposite().Match("/api.Service/CreateUser") // false
+```
+
+This example spells out the paths to show the format. In a project, use the constants Kratos generates, such as `pb.OperationServiceCreateUser`.
+
+### Matching a Whole Service
+
+When a port serves multiple services and the middleware protects just one of them, use `WholeService`. Operations added to that service afterwards are protected too, with no list to update. Listing operations one at a time has a catch: a new one missing from the list skips the check, and no mistake is reported.
+
+```go
+// Requests to the Admin service must be signed, the remaining services have no such check
+signScope := authkratos.NewInclude(
+    authkratos.WholeService(pb.Admin_ServiceDesc.ServiceName),
+)
+```
+
+Take the service name from generated code, since a misspelled name matches nothing.
+
+Think twice when putting `WholeService` in `NewExclude`: operations added to that service afterwards skip the check too. It suits services that remain public.
+
+### Choosing the Mode in Login Checks
+
+When most operations need a login, use `NewExclude` and list the public ones. An operation missing from the list needs a login, instead of being open to the public:
+
+```go
+loginScope := authkratos.NewExclude(
+    pb.OperationAdminLogin,
+    pb.OperationStoreListParts,
+)
+```
+
+### Using the Scope in a Middleware
+
+Middleware packages such as [kratos-static-auth](https://github.com/yylego/kratos-static-auth) accept a `*RouteScope` in `NewConfig`. With custom middleware, attach the scope through the `selector` package in Kratos:
+
+```go
+import (
+    "context"
+
+    "github.com/go-kratos/kratos/v3/middleware/selector"
+)
+
+// checkLogin runs on the routes inside loginScope, the others skip it
+loginMiddleware := selector.Server(checkLogin).Match(func(ctx context.Context, operation string) bool {
+    return loginScope.Match(operation)
+}).Build()
 ```
 
 ## API
@@ -70,6 +113,7 @@ if !includeScope.Opposite().Match("/api.Service/CreateUser") {
 | `RouteScope`            | Route matching scope with INCLUDE/EXCLUDE mode                   |
 | `NewInclude(ops...)`    | Create scope that matches specified operations                   |
 | `NewExclude(ops...)`    | Create scope that matches everything except specified operations |
+| `WholeService(name)`    | Operation that covers each method of a service                   |
 | `RouteScope.Match(op)`  | Check if operation is within scope                               |
 | `RouteScope.Opposite()` | Produce scope with inverted mode                                 |
 | `SelectSide`            | Matching mode constant (`INCLUDE` / `EXCLUDE`)                   |
@@ -114,11 +158,11 @@ New code contributions, follow this process:
 2. **Clone**: Clone the forked project (`git clone https://github.com/yourname/repo-name.git`).
 3. **Navigate**: Navigate to the cloned project (`cd repo-name`)
 4. **Branch**: Create a feature branch (`git checkout -b feature/xxx`).
-5. **Code**: Implement the changes with comprehensive tests
+5. **Code**: Implement the changes, with tests on the main use cases
 6. **Testing**: (Golang project) Ensure tests pass (`go test ./...`) and follow Go code style conventions
 7. **Documentation**: Update documentation to support client-facing changes
 8. **Stage**: Stage changes (`git add .`)
-9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`) ensuring backward compatible code
+9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`)
 10. **Push**: Push to the branch (`git push origin feature/xxx`).
 11. **PR**: Open a merge request on GitHub (on the GitHub webpage) with detailed description.
 

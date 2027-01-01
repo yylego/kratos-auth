@@ -26,6 +26,7 @@ Kratos 中间件的基座包，提供各中间件共用的路由范围类型：�
 ## 核心特性
 
 - 🎯 **路由范围匹配**: 基于 INCLUDE/EXCLUDE 模式的路由匹配，提供 `RouteScope`、`SelectSide`、`Operation` 类型
+- 🛡️ **整个服务匹配**: 用 `WholeService` 圈定整个服务，以后新加的接口自动包含在内
 
 ## 安装
 
@@ -52,15 +53,57 @@ excludeScope := authkratos.NewExclude(
     "/api.Service/Metrics",
 )
 
-// 检查操作是否匹配
-if includeScope.Match("/api.Service/CreateUser") && excludeScope.Match("/api.Service/CreateUser") {
-    // 两个都匹配：CreateUser 在包含列表里，也不在排除列表里
-}
+includeScope.Match("/api.Service/CreateUser")  // true：在包含列表里
+excludeScope.Match("/api.Service/CreateUser")  // true：不在排除列表里
+excludeScope.Match("/api.Service/HealthCheck") // false：在排除列表里
 
-// 反转匹配模式：包含范围变成同一批操作的排除范围
-if !includeScope.Opposite().Match("/api.Service/CreateUser") {
-    // 不匹配：反转后的范围排除了 CreateUser
-}
+// 反转匹配模式：变成同一批操作的排除范围
+includeScope.Opposite().Match("/api.Service/CreateUser") // false
+```
+
+这里写出完整路径，是为了看清它的样子。实际项目里用 Kratos 生成的常量，如 `pb.OperationServiceCreateUser`。
+
+### 匹配整个服务
+
+同一个端口上有好几个服务，中间件只检查其中一个时，用 `WholeService`，以后给它新加的接口也会检查，不用再改名单。逐个列出接口有风险：新加的接口忘记列，就跳过检查，而且不会报错。
+
+```go
+// Admin 服务的请求都要验签，其余服务没有这项检查
+signScope := authkratos.NewInclude(
+    authkratos.WholeService(pb.Admin_ServiceDesc.ServiceName),
+)
+```
+
+服务名要取生成代码里的常量，手写错的名字匹配不到任何接口。
+
+把 `WholeService` 放进 `NewExclude` 要慎重：以后给这个服务新加的接口也会跳过检查，只适合一直公开的服务。
+
+### 检查登录时的模式选择
+
+多数接口都要登录时，用 `NewExclude` 列出公开的接口。漏写的接口只是多要一次登录，不会对外公开：
+
+```go
+loginScope := authkratos.NewExclude(
+    pb.OperationAdminLogin,
+    pb.OperationStoreListParts,
+)
+```
+
+### 在中间件里使用范围
+
+[kratos-static-auth](https://github.com/yylego/kratos-static-auth) 这类中间件包，在 `NewConfig` 里接收 `*RouteScope`。自己写的中间件要限定范围，就用 Kratos 的 selector：
+
+```go
+import (
+    "context"
+
+    "github.com/go-kratos/kratos/v3/middleware/selector"
+)
+
+// checkLogin 只在 loginScope 范围内的路由上执行，其余路由直接跳过
+loginMiddleware := selector.Server(checkLogin).Match(func(ctx context.Context, operation string) bool {
+    return loginScope.Match(operation)
+}).Build()
 ```
 
 ## API 一览
@@ -70,6 +113,7 @@ if !includeScope.Opposite().Match("/api.Service/CreateUser") {
 | `RouteScope`            | 路由匹配范围，支持 INCLUDE/EXCLUDE 模式 |
 | `NewInclude(ops...)`    | 创建仅匹配指定操作的范围                |
 | `NewExclude(ops...)`    | 创建排除指定操作后匹配其他操作的范围    |
+| `WholeService(name)`    | 代表整个服务每个方法的操作              |
 | `RouteScope.Match(op)`  | 检查操作是否在范围内                    |
 | `RouteScope.Opposite()` | 返回反转模式的范围                      |
 | `SelectSide`            | 匹配模式常量（`INCLUDE` / `EXCLUDE`）   |
@@ -114,11 +158,11 @@ MIT 许可证 - 详见 [LICENSE](LICENSE)。
 2. **克隆**：克隆 Fork 的项目（`git clone https://github.com/yourname/repo-name.git`）
 3. **导航**：进入克隆的项目（`cd repo-name`）
 4. **分支**：创建功能分支（`git checkout -b feature/xxx`）
-5. **编码**：实现您的更改并编写全面的测试
+5. **编码**：实现您的更改，并给主要用法写测试
 6. **测试**：（Golang 项目）确保测试通过（`go test ./...`）并遵循 Go 代码风格约定
 7. **文档**：面向用户的更改需要更新文档
 8. **暂存**：暂存更改（`git add .`）
-9. **提交**：提交更改（`git commit -m "Add feature xxx"`）确保向后兼容的代码
+9. **提交**：提交更改（`git commit -m "Add feature xxx"`）
 10. **推送**：推送到分支（`git push origin feature/xxx`）
 11. **PR**：在 GitHub 上打开 Merge Request（在 GitHub 网页上）并提供详细描述
 

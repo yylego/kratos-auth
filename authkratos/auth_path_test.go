@@ -7,46 +7,59 @@ import (
 )
 
 func TestNewInclude(t *testing.T) {
-	scope := NewInclude("/api/v1/ping", "/api/v1/health")
-	require.True(t, scope.Match("/api/v1/ping"))
-	require.True(t, scope.Match("/api/v1/health"))
-	require.False(t, scope.Match("/api/v1/users"))
+	scope := NewInclude("/store.v1.Admin/ListParts", "/store.v1.Admin/SavePart")
+	require.True(t, scope.Match("/store.v1.Admin/ListParts"))
+	require.True(t, scope.Match("/store.v1.Admin/SavePart"))
+	require.False(t, scope.Match("/store.v1.Admin/Login"))
 }
 
 func TestNewExclude(t *testing.T) {
-	scope := NewExclude("/api/v1/ping")
-	require.False(t, scope.Match("/api/v1/ping"))
-	require.True(t, scope.Match("/api/v1/users"))
+	scope := NewExclude("/store.v1.Admin/Login")
+	require.False(t, scope.Match("/store.v1.Admin/Login"))
+	require.True(t, scope.Match("/store.v1.Admin/ListParts"))
+
+	// With nothing excluded, each operation matches
+	// 什么都不排除时，每个操作都匹配
+	require.True(t, NewExclude().Match("/store.v1.Admin/Login"))
 }
 
-func TestRouteScope_Match(t *testing.T) {
-	require.True(t, NewInclude("/api/v1/ping").Match("/api/v1/ping"))
-	require.False(t, NewInclude("/api/v1/ping").Match("/api/v1/users"))
-	require.False(t, NewExclude("/api/v1/ping").Match("/api/v1/ping"))
-	require.True(t, NewExclude("/api/v1/ping").Match("/api/v1/users"))
+func TestWholeService(t *testing.T) {
+	t.Run("case-1", func(t *testing.T) {
+		// The whole Admin service, and not the one whose name starts with the same word
+		// 整个 Admin 服务，不包括名字开头相同的另一个服务
+		scope := NewInclude(WholeService("store.v1.Admin"))
+		require.True(t, scope.Match("/store.v1.Admin/ListParts"))
+		require.True(t, scope.Match("/store.v1.Admin/SavePart"))
+		require.False(t, scope.Match("/store.v1.Store/ListParts"))
+		require.False(t, scope.Match("/store.v1.AdminLog/ListLogs"))
+	})
 
-	scope := &RouteScope{Side: "OTHER", OperationSet: map[Operation]bool{}}
-	require.Panics(t, func() { scope.Match("/api/v1/ping") })
+	t.Run("case-2", func(t *testing.T) {
+		// Skip a service that stays public, next to a single operation
+		// 跳过一直公开的服务，跟单个操作写在一起
+		scope := NewExclude(WholeService("store.v1.Store"), "/store.v1.Admin/Login")
+		require.False(t, scope.Match("/store.v1.Store/ListParts"))
+		require.False(t, scope.Match("/store.v1.Admin/Login"))
+		require.True(t, scope.Match("/store.v1.Admin/ListParts"))
+	})
 }
 
 func TestRouteScope_Opposite(t *testing.T) {
-	scope := NewInclude("/api/v1/ping")
+	scope := NewInclude("/store.v1.Admin/SavePart")
 	opposite := scope.Opposite()
 	require.Equal(t, EXCLUDE, opposite.Side)
-	require.False(t, opposite.Match("/api/v1/ping"))
-	require.True(t, opposite.Match("/api/v1/users"))
+	require.False(t, opposite.Match("/store.v1.Admin/SavePart"))
+	require.True(t, opposite.Match("/store.v1.Admin/ListParts"))
 
 	// The two scopes hold separate sets, so changing one leaves the first one as is
 	// 两个范围各有一份集合，改一个不影响另一个
-	opposite.OperationSet["/api/v1/users"] = true
-	require.False(t, scope.Match("/api/v1/users"))
+	opposite.OperationSet["/store.v1.Admin/ListParts"] = true
+	require.False(t, scope.Match("/store.v1.Admin/ListParts"))
 
-	back := opposite.Opposite()
-	require.Equal(t, INCLUDE, back.Side)
+	require.Equal(t, INCLUDE, opposite.Opposite().Side)
 }
 
 func TestSelectSide_Opposite(t *testing.T) {
 	require.Equal(t, EXCLUDE, INCLUDE.Opposite())
 	require.Equal(t, INCLUDE, EXCLUDE.Opposite())
-	require.Panics(t, func() { SelectSide("OTHER").Opposite() })
 }

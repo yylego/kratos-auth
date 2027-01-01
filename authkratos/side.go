@@ -2,7 +2,7 @@ package authkratos
 
 import "fmt"
 
-// SelectSide represents the matching mode for RouteScope
+// SelectSide defines how RouteScope matches operations
 // SelectSide 表示 RouteScope 的匹配模式
 type SelectSide string
 
@@ -12,7 +12,7 @@ const (
 )
 
 // Opposite returns the opposite side
-// 返回相反的一侧
+// Opposite 返回反转后的匹配模式
 func (s SelectSide) Opposite() SelectSide {
 	switch s {
 	case INCLUDE:
